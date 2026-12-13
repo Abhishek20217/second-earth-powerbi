@@ -35,4 +35,17 @@ Star schema: FactPlanet (6,470 rows), DimStar (4,862), DimDiscovery (139), DimYe
 ## Screenshots
 ![Census](world-championship-entry/screenshots/01-census.png)
 ![Drill-through](world-championship-entry/screenshots/05-drillthrough.png)
-![Planet
+![Planet Dossier](world-championship-entry/screenshots/03-dossier.png)
+![Method](world-championship-entry/screenshots/04-method.png)
+
+## Limitations
+This ranks what the data supports. It is not a claim that any planet is habitable: atmosphere and surface conditions are not in the dataset.
+
+## How to open
+Download world-championship-entry/SecondEarth_Abhishek_Ramprasad.pbix and open it in Power BI Desktop.
+
+## Versions
+- world-championship-entry/: the report as submitted, unchanged
+- portfolio-version/: redesigned post-contest version (coming soon)
+
+Data: NASA Exoplanet Archive.
