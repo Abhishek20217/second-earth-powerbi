@@ -1,0 +1,545 @@
+createOrReplace
+
+	table _Measures
+		lineageTag: 8f996043-524a-4b10-9d63-346183e6007c
+
+		measure 'Similarity Weight Value' = SELECTEDVALUE('Similarity Weight'[Similarity Weight], 35)
+			formatString: 0
+			lineageTag: 95b7b94e-f07e-4f05-8960-33af0f4b7882
+
+		measure 'Radius Limit Value' = SELECTEDVALUE('Radius Limit'[Radius Limit], 1.6)
+			lineageTag: e37d24ef-ce3d-4acd-8bd4-92b1a45ae8c4
+
+			annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+		measure 'Evidence Weight Value' = SELECTEDVALUE('Evidence Weight'[Evidence Weight], 35)
+			formatString: 0
+			lineageTag: f0a92f36-418d-40d8-8a01-ed5fe8815cbf
+
+		measure 'Reach Weight Value' = SELECTEDVALUE('Reach Weight'[Reach Weight], 30)
+			formatString: 0
+			lineageTag: 38df63f6-8c0a-493f-9158-975a2d0c31d7
+
+		measure Planets = COUNTROWS ( FactPlanet )
+			formatString: #,0
+			lineageTag: 502c5bab-74d0-4e74-9cad-7705d40d68a4
+
+		measure 'Host Stars' = DISTINCTCOUNT ( FactPlanet[StarKey] )
+			formatString: #,0
+			lineageTag: 3fc20e0e-3af0-4565-8687-ace9c20e2a8f
+
+		measure 'Planets In Zone' = CALCULATE ( [Planets], FactPlanet[HZStatus] = "In zone" )
+			formatString: #,0
+			lineageTag: a60fa642-bc36-492f-bb75-ac4d59db69d1
+
+		measure 'Zone Unknown' = CALCULATE ( [Planets], FactPlanet[HZStatus] = "Unknown" )
+			formatString: #,0
+			lineageTag: 66a1780c-ddab-4470-8d96-340ff38426df
+
+		measure 'Is Candidate' =
+				
+				VAR Lim = ROUND ( [Radius Limit Value], 2 )
+				VAR IncludeDisputed =
+				    SELECTEDVALUE ( 'Controversial Option'[Option], "Exclude" ) = "Include"
+				VAR Hits =
+				    COUNTROWS (
+				        FILTER (
+				            FactPlanet,
+				            FactPlanet[HZStatus] = "In zone"
+				                && FactPlanet[RadiusEarth] >= 0.5
+				                && FactPlanet[RadiusEarth] <= Lim
+				                && ( IncludeDisputed || NOT FactPlanet[IsControversial] )
+				        )
+				    )
+				RETURN
+				    IF ( Hits > 0, 1 )
+			formatString: 0
+			lineageTag: dbd90e67-291f-4655-8521-2a15742cae85
+
+		measure 'Candidate Count' =
+				
+				CALCULATE (
+				    COUNTROWS ( FILTER ( VALUES ( FactPlanet[PlanetName] ), [Is Candidate] = 1 ) ),
+				    REMOVEFILTERS ( FactPlanet ),
+				    REMOVEFILTERS ( DimStar ),
+				    REMOVEFILTERS ( DimDiscovery ),
+				    REMOVEFILTERS ( DimYear ),
+				    FactPlanet[HZStatus] = "In zone"
+				) + 0
+			formatString: 0
+			lineageTag: 537e6a78-fa42-4453-a325-1e47512cfe56
+
+		measure 'Shortlist Score' =
+				
+				VAR ws = [Similarity Weight Value]
+				VAR we = [Evidence Weight Value]
+				VAR wr = [Reach Weight Value]
+				RETURN
+				    IF (
+				        HASONEVALUE ( FactPlanet[PlanetName] ) && [Is Candidate] = 1,
+				        DIVIDE (
+				            ws * MAX ( FactPlanet[EarthSimilarity] )
+				                + we * MAX ( FactPlanet[Evidence Score] )
+				                + wr * MAX ( FactPlanet[Reach Score] ),
+				            ws + we + wr
+				        )
+				    )
+			formatString: 0.000
+			lineageTag: 5bf6b45e-9eaf-42e7-a6a9-7884253603a9
+
+		measure 'Shortlist Rank' =
+				
+				VAR Mine = [Shortlist Score]
+				RETURN
+				    IF (
+				        NOT ISBLANK ( Mine ),
+				        CALCULATE (
+				            COUNTROWS ( FILTER ( VALUES ( FactPlanet[PlanetName] ), [Shortlist Score] > Mine ) ) + 1,
+				            REMOVEFILTERS ( FactPlanet ),
+				            REMOVEFILTERS ( DimStar ),
+				            REMOVEFILTERS ( DimDiscovery ),
+				            REMOVEFILTERS ( DimYear ),
+				            FactPlanet[HZStatus] = "In zone"
+				        )
+				    )
+			formatString: 0
+			lineageTag: e82524cd-a9e1-43dd-82af-e0fa4a28a30b
+
+		measure 'Best Rank' =
+				
+				VAR s = MAX ( FactPlanet[EarthSimilarity] )
+				VAR e = MAX ( FactPlanet[Evidence Score] )
+				VAR r = MAX ( FactPlanet[Reach Score] )
+				VAR Cands =
+				    CALCULATETABLE (
+				        FILTER (
+				            ADDCOLUMNS (
+				                VALUES ( FactPlanet[PlanetName] ),
+				                "@s", CALCULATE ( MAX ( FactPlanet[EarthSimilarity] ) ),
+				                "@e", CALCULATE ( MAX ( FactPlanet[Evidence Score] ) ),
+				                "@r", CALCULATE ( MAX ( FactPlanet[Reach Score] ) ),
+				                "@c", [Is Candidate]
+				            ),
+				            [@c] = 1
+				        ),
+				        REMOVEFILTERS ( FactPlanet ),
+				        REMOVEFILTERS ( DimStar ),
+				        REMOVEFILTERS ( DimDiscovery ),
+				        REMOVEFILTERS ( DimYear ),
+				        FactPlanet[HZStatus] = "In zone"
+				    )
+				RETURN
+				    IF (
+				        HASONEVALUE ( FactPlanet[PlanetName] ) && [Is Candidate] = 1,
+				        MINX (
+				            'Weight Scenarios',
+				            VAR a = 'Weight Scenarios'[Sim]
+				            VAR b = 'Weight Scenarios'[Evid]
+				            VAR c = 'Weight Scenarios'[Reach]
+				            VAR Mine = a * s + b * e + c * r
+				            RETURN
+				                COUNTROWS ( FILTER ( Cands, a * [@s] + b * [@e] + c * [@r] > Mine ) ) + 1
+				        )
+				    )
+			formatString: 0
+			lineageTag: f187ddec-1d4b-4def-8227-fafb62ae3cab
+
+		measure 'Worst Rank' =
+				
+				VAR s = MAX ( FactPlanet[EarthSimilarity] )
+				VAR e = MAX ( FactPlanet[Evidence Score] )
+				VAR r = MAX ( FactPlanet[Reach Score] )
+				VAR Cands =
+				    CALCULATETABLE (
+				        FILTER (
+				            ADDCOLUMNS (
+				                VALUES ( FactPlanet[PlanetName] ),
+				                "@s", CALCULATE ( MAX ( FactPlanet[EarthSimilarity] ) ),
+				                "@e", CALCULATE ( MAX ( FactPlanet[Evidence Score] ) ),
+				                "@r", CALCULATE ( MAX ( FactPlanet[Reach Score] ) ),
+				                "@c", [Is Candidate]
+				            ),
+				            [@c] = 1
+				        ),
+				        REMOVEFILTERS ( FactPlanet ),
+				        REMOVEFILTERS ( DimStar ),
+				        REMOVEFILTERS ( DimDiscovery ),
+				        REMOVEFILTERS ( DimYear ),
+				        FactPlanet[HZStatus] = "In zone"
+				    )
+				RETURN
+				    IF (
+				        HASONEVALUE ( FactPlanet[PlanetName] ) && [Is Candidate] = 1,
+				        MAXX (
+				            'Weight Scenarios',
+				            VAR a = 'Weight Scenarios'[Sim]
+				            VAR b = 'Weight Scenarios'[Evid]
+				            VAR c = 'Weight Scenarios'[Reach]
+				            VAR Mine = a * s + b * e + c * r
+				            RETURN
+				                COUNTROWS ( FILTER ( Cands, a * [@s] + b * [@e] + c * [@r] > Mine ) ) + 1
+				        )
+				    )
+			formatString: 0
+			lineageTag: a8dd3a1e-bc3e-44ca-8812-c3b621ffe9f0
+
+		measure 'Top 5 Count' =
+				
+				VAR s = MAX ( FactPlanet[EarthSimilarity] )
+				VAR e = MAX ( FactPlanet[Evidence Score] )
+				VAR r = MAX ( FactPlanet[Reach Score] )
+				VAR Cands =
+				    CALCULATETABLE (
+				        FILTER (
+				            ADDCOLUMNS (
+				                VALUES ( FactPlanet[PlanetName] ),
+				                "@s", CALCULATE ( MAX ( FactPlanet[EarthSimilarity] ) ),
+				                "@e", CALCULATE ( MAX ( FactPlanet[Evidence Score] ) ),
+				                "@r", CALCULATE ( MAX ( FactPlanet[Reach Score] ) ),
+				                "@c", [Is Candidate]
+				            ),
+				            [@c] = 1
+				        ),
+				        REMOVEFILTERS ( FactPlanet ),
+				        REMOVEFILTERS ( DimStar ),
+				        REMOVEFILTERS ( DimDiscovery ),
+				        REMOVEFILTERS ( DimYear ),
+				        FactPlanet[HZStatus] = "In zone"
+				    )
+				RETURN
+				    IF (
+				        HASONEVALUE ( FactPlanet[PlanetName] ) && [Is Candidate] = 1,
+				        COUNTROWS (
+				            FILTER (
+				                'Weight Scenarios',
+				                VAR a = 'Weight Scenarios'[Sim]
+				                VAR b = 'Weight Scenarios'[Evid]
+				                VAR c = 'Weight Scenarios'[Reach]
+				                VAR Mine = a * s + b * e + c * r
+				                RETURN
+				                    COUNTROWS ( FILTER ( Cands, a * [@s] + b * [@e] + c * [@r] > Mine ) ) + 1 <= 5
+				            )
+				        ) + 0
+				    )
+			formatString: 0
+			lineageTag: 5b2b522c-c438-46d6-aee3-8c87825ae39f
+
+		measure 'Rank Range' = IF ( [Is Candidate] = 1, [Best Rank] & "–" & [Worst Rank] )
+			lineageTag: 914cfebc-0b49-4442-8ce3-27e2e8bc0645
+
+		measure 'Radius Certainty' =
+				
+				VAR v = MAX ( FactPlanet[RadiusEarth] )
+				VAR u = MAX ( FactPlanet[RadiusEarthUpper] )
+				VAR l = MAX ( FactPlanet[RadiusEarthLower] )
+				VAR Rng =
+				    IF (
+				        ISBLANK ( u ) || ( u = 0 && l = 0 ),
+				        "no range given",
+				        "+" & FORMAT ( u, "0.00" ) & " / " & FORMAT ( l, "0.00" )
+				    )
+				RETURN
+				    IF ( [Is Candidate] = 1,
+				        FORMAT ( v, "0.00" ) & " (" & Rng & "), " & LOWER ( MAX ( FactPlanet[RadiusSource] ) ) )
+			lineageTag: 1d46664b-5353-4636-870a-4328f11b5cf8
+
+		measure 'Mass Certainty' =
+				
+				VAR Src = MAX ( FactPlanet[MassSource] )
+				VAR Typ = MAX ( FactPlanet[MassType] )
+				VAR Lbl =
+				    SWITCH ( TRUE (),
+				        Typ = "M-R relationship", "estimated from size",
+				        Src = "Measured" && Typ = "Msini", "minimum mass",
+				        Src = "Measured", "measured",
+				        Src = "Upper limit", "upper limit only",
+				        Src = "Lower limit", "lower limit only",
+				        LOWER ( Src ) )
+				RETURN
+				    IF ( [Is Candidate] = 1, FORMAT ( MAX ( FactPlanet[MassEarth] ), "0.00" ) & ", " & Lbl )
+			lineageTag: b640e639-dfcb-442c-8e8c-c07bd47981f4
+
+		measure 'Radius Value' = IF ( [Is Candidate] = 1, MAX ( FactPlanet[RadiusEarth] ) )
+			formatString: 0.00
+			lineageTag: c7f66f11-9b6c-4586-9d1d-31dfeccc60e3
+
+		measure 'Radius High' = IF ( [Is Candidate] = 1, [Radius Value] + MAX ( FactPlanet[RadiusEarthUpper] ) )
+			formatString: 0.00
+			lineageTag: 98996234-1aa8-4425-896d-2548ac78b731
+
+		measure 'Radius Low' = IF ( [Is Candidate] = 1, [Radius Value] + MAX ( FactPlanet[RadiusEarthLower] ) )
+			formatString: 0.00
+			lineageTag: 8b121a5a-ad2e-4123-b5f6-a117e59c739c
+
+		measure 'Score Part Value' =
+				
+				SWITCH ( SELECTEDVALUE ( 'Score Part'[Part] ),
+				    "Similarity", MAX ( FactPlanet[EarthSimilarity] ),
+				    "Evidence", MAX ( FactPlanet[Evidence Score] ),
+				    "Distance reach", MAX ( FactPlanet[Reach Score] ) )
+			formatString: 0.00
+			lineageTag: da188114-48d7-4db3-abaa-cd4384ff9206
+
+		measure 'Filter Step Planets' =
+				
+				VAR Lim = ROUND ( [Radius Limit Value], 2 )
+				VAR Inc = SELECTEDVALUE ( 'Controversial Option'[Option], "Exclude" ) = "Include"
+				VAR o = SELECTEDVALUE ( 'Filter Step'[Order] )
+				RETURN
+				    COUNTROWS (
+				        FILTER ( FactPlanet,
+				            ( o < 2 || FactPlanet[HZStatus] <> "Unknown" )
+				                && ( o < 3 || FactPlanet[HZStatus] = "In zone" )
+				                && ( o < 4 || ( FactPlanet[RadiusEarth] >= 0.5 && FactPlanet[RadiusEarth] <= Lim ) )
+				                && ( o < 5 || Inc || NOT FactPlanet[IsControversial] ) ) )
+			formatString: #,0
+			lineageTag: baa09a90-29f5-4139-9e65-c6765f876279
+
+		measure 'Field Status Planets' =
+				
+				VAR Fld = SELECTEDVALUE ( 'Data Field'[Field] )
+				VAR St = SELECTEDVALUE ( 'Data Status'[Status] )
+				RETURN
+				    COUNTROWS (
+				        FILTER (
+				            FactPlanet,
+				            VAR Src =
+				                SWITCH ( Fld,
+				                    "Radius", FactPlanet[RadiusSource],
+				                    "Mass", FactPlanet[MassSource],
+				                    "Starlight", FactPlanet[InsolationSource] )
+				            VAR Grp =
+				                SWITCH ( Src, "Measured", "Measured", "Missing", "Missing", "Estimated or limit" )
+				            RETURN
+				                Grp = St
+				        )
+				    ) + 0
+			formatString: #,0
+			lineageTag: 43c4c332-6490-4011-8359-c7d3eb4030af
+
+		measure 'Candidate Field Status' =
+				
+				CALCULATE ( [Field Status Planets], FILTER ( VALUES ( FactPlanet[PlanetName] ), [Is Candidate] = 1 ) )
+			formatString: 0
+			lineageTag: d7a1c97d-ce9d-43ce-ae2c-eb039fd661b9
+
+		measure 'Rocky Unchecked' =
+				
+				CALCULATE ( [Planets],
+				    FactPlanet[HZStatus] = "Unknown",
+				    FactPlanet[SizeClass] = "Rocky",
+				    FactPlanet[IsControversial] = FALSE () )
+			formatString: 0
+			lineageTag: baa9905e-2547-4d08-87e7-736b9a5b563e
+
+		measure 'Shortlist Headline' =
+				
+				VAR C =
+				    CALCULATETABLE (
+				        ADDCOLUMNS ( FILTER ( VALUES ( FactPlanet[PlanetName] ), [Is Candidate] = 1 ), "@score", [Shortlist Score] ),
+				        REMOVEFILTERS ( FactPlanet ), REMOVEFILTERS ( DimStar ),
+				        REMOVEFILTERS ( DimDiscovery ), REMOVEFILTERS ( DimYear ),
+				        FactPlanet[HZStatus] = "In zone" )
+				VAR Name1 = MAXX ( TOPN ( 1, C, [@score], DESC ), FactPlanet[PlanetName] )
+				VAR Held =
+				    CALCULATE ( [Top 5 Count],
+				        REMOVEFILTERS ( FactPlanet ), REMOVEFILTERS ( DimStar ),
+				        REMOVEFILTERS ( DimDiscovery ), REMOVEFILTERS ( DimYear ),
+				        FactPlanet[PlanetName] = Name1 )
+				RETURN
+				    COUNTROWS ( C ) & " planets qualify. " & Name1 & " ranks first and stays top five in "
+				        & Held & " of " & COUNTROWS ( 'Weight Scenarios' ) & " test weightings."
+			lineageTag: 5e1f16e2-f458-411a-967e-7bc27fdbf036
+
+		measure 'Host Star Note' =
+				
+				VAR C =
+				    CALCULATETABLE ( FILTER ( VALUES ( FactPlanet[PlanetName] ), [Is Candidate] = 1 ),
+				        REMOVEFILTERS ( FactPlanet ), REMOVEFILTERS ( DimStar ),
+				        REMOVEFILTERS ( DimDiscovery ), REMOVEFILTERS ( DimYear ),
+				        FactPlanet[HZStatus] = "In zone" )
+				VAR SunLike =
+				    CALCULATE (
+				        COUNTROWS ( FILTER ( FactPlanet,
+				            FactPlanet[PlanetName] IN C
+				                && RELATED ( DimStar[StarTempK] ) >= 5300
+				                && RELATED ( DimStar[StarTempK] ) <= 6000 ) ),
+				        REMOVEFILTERS ( FactPlanet ), REMOVEFILTERS ( DimStar ),
+				        REMOVEFILTERS ( DimDiscovery ), REMOVEFILTERS ( DimYear ) )
+				RETURN
+				    SunLike + 0 & " of " & COUNTROWS ( C ) & " candidates orbit a Sun-like star (5,300 to 6,000 K)."
+			lineageTag: 8c3d0cb5-95c3-4267-998b-f5bab047dbd0
+
+		measure 'HZ Headline' =
+				
+				VAR C =
+				    CALCULATETABLE ( FILTER ( VALUES ( FactPlanet[PlanetName] ), [Is Candidate] = 1 ),
+				        REMOVEFILTERS ( FactPlanet ), REMOVEFILTERS ( DimStar ),
+				        REMOVEFILTERS ( DimDiscovery ), REMOVEFILTERS ( DimYear ),
+				        FactPlanet[HZStatus] = "In zone" )
+				VAR Temps =
+				    CALCULATETABLE (
+				        SELECTCOLUMNS ( FILTER ( FactPlanet, FactPlanet[PlanetName] IN C ),
+				            "@t", RELATED ( DimStar[StarTempK] ) ),
+				        REMOVEFILTERS ( FactPlanet ), REMOVEFILTERS ( DimStar ),
+				        REMOVEFILTERS ( DimDiscovery ), REMOVEFILTERS ( DimYear ) )
+				VAR Lo = MINX ( Temps, [@t] )
+				VAR Hi = MAXX ( Temps, [@t] )
+				RETURN
+				    "The " & COUNTROWS ( C ) & " candidates orbit stars from " & FORMAT ( Lo, "#,0" ) & " to "
+				        & FORMAT ( Hi, "#,0" ) & " K. "
+				        & IF ( Hi < 5300,
+				            "All are cooler than Sun-like stars (5,300 to 6,000 K).",
+				            "Some orbit Sun-like or hotter stars." )
+			lineageTag: 23c9d015-2afc-4911-8db9-d43a30be3fb4
+
+		measure 'Definition Text' =
+				
+				VAR Lim = ROUND ( [Radius Limit Value], 2 )
+				VAR Inc = SELECTEDVALUE ( 'Controversial Option'[Option], "Exclude" ) = "Include"
+				RETURN
+				    "Earth-like here: in the habitable zone, 0.5 to " & FORMAT ( Lim, "0.00" ) & " times Earth's radius, "
+				        & IF ( Inc, "disputed planets included", "not flagged controversial" )
+				        & ". Ranked on similarity to Earth, strength of evidence and distance."
+			lineageTag: 897c7efb-6539-408a-8498-f363487f1e68
+
+		measure 'Census Headline' =
+				
+				VAR T = [Planets]
+				VAR M = TOPN ( 1, VALUES ( DimDiscovery[DiscoveryMethod] ), [Planets], DESC )
+				RETURN
+				    FORMAT ( T, "#,0" ) & " planets in view. " & MAXX ( M, DimDiscovery[DiscoveryMethod] )
+				        & " found " & FORMAT ( DIVIDE ( CALCULATE ( [Planets], M ), T ), "0%" ) & " of them."
+			lineageTag: 70ebcb13-c66b-4887-bdcf-f47461eb6443
+
+		measure 'Census Caveat' =
+				
+				VAR Snap = MAX ( FactPlanet[SnapshotDate] )
+				VAR NoPlot =
+				    COUNTROWS ( FILTER ( FactPlanet,
+				        NOT ( FactPlanet[Insolation] > 0 ) || ISBLANK ( FactPlanet[RadiusEarth] ) ) )
+				RETURN
+				    "Source: NASA Exoplanet Archive, frozen " & FORMAT ( Snap, "d mmmm yyyy" )
+				        & ", so that year is partial. " & FORMAT ( NoPlot + 0, "#,0" )
+				        & " planets lack a usable radius or starlight value and are not on the scatter chart."
+			lineageTag: 026bafc4-0ef0-4f69-a4f4-46033a3b6950
+
+		measure 'Dossier Title' = "Why is " & SELECTEDVALUE ( FactPlanet[PlanetName], "this planet" ) & " on the list?"
+			lineageTag: 9fa76e39-aa7c-4db9-9fb2-137138cfe18e
+
+		measure 'Alt Shortlist Table' = "Ranked Earth-like candidates with certainty in words. " & [Shortlist Headline]
+			lineageTag: 4c21d190-8914-4ea3-9bad-caf6f6e40c12
+
+		measure 'Alt Radius Chart' =
+				
+				"Radius of each candidate in Earth radii, with error bars where a range is reported. " & [Definition Text]
+			lineageTag: e5789c50-fbbd-4c66-9d01-eaa948f60116
+
+		measure 'Alt Evidence Bar' =
+				
+				"How each candidate's radius, mass and starlight were obtained: measured, estimated or limit, or missing. "
+				    & [Candidate Count] & " candidates."
+			lineageTag: c32c2cc8-7055-42f8-9e82-c03ee849b220
+
+		measure 'Alt Year Chart' = "Planets discovered per year by method. " & [Census Headline]
+			lineageTag: e4fd3d26-9349-4c33-8a56-d002ce02b4a6
+
+		measure 'Alt Scatter' =
+				
+				"Planet radius against starlight received, both relative to Earth, on log scales. Lines cross at Earth. "
+				    & [Census Caveat]
+			lineageTag: 642a5d9c-845c-40b4-ab56-a687fd127f2e
+
+		measure 'Alt HZ Chart' =
+				
+				"Planets by host star temperature and starlight received, with the habitable zone's hot and cold edges, "
+				    & "the Sun-like temperature band, the Sun and Earth's starlight marked. " & [HZ Headline]
+			lineageTag: 58b20896-8d50-460c-80d0-c54f74ac599c
+
+		measure 'Alt Filter Steps' =
+				
+				"Filtering " & FORMAT ( CALCULATE ( [Filter Step Planets], 'Filter Step'[Order] = 1 ), "#,0" )
+				    & " planets down to " & CALCULATE ( [Filter Step Planets], 'Filter Step'[Order] = 5 ) & " candidates."
+			lineageTag: 18593410-5a1d-456b-8473-7e890f229526
+
+		measure 'Alt Score Parts' =
+				
+				SELECTEDVALUE ( FactPlanet[PlanetName] ) & " scores "
+				    & FORMAT ( CALCULATE ( [Score Part Value], 'Score Part'[Part] = "Similarity" ), "0.00" ) & " on similarity, "
+				    & FORMAT ( CALCULATE ( [Score Part Value], 'Score Part'[Part] = "Evidence" ), "0.00" ) & " on evidence and "
+				    & FORMAT ( CALCULATE ( [Score Part Value], 'Score Part'[Part] = "Distance reach" ), "0.00" ) & " on distance reach."
+			lineageTag: a14cec85-ecca-4126-9309-f572a0ec7e7b
+
+		measure 'Alt Unassessed Table' =
+				
+				[Rocky Unchecked] & " rocky-sized, undisputed planets whose habitable-zone status is unknown, so they can't be ranked."
+			lineageTag: 30242e54-8562-4c44-8a1b-173ee753dc51
+
+		measure 'Distance Ly' = IF ( [Is Candidate] = 1, MAXX ( FactPlanet, RELATED ( DimStar[DistanceLy] ) ) )
+			formatString: #,0
+			lineageTag: 74105be0-540e-4b95-8e0e-e95ed4edad84
+
+		measure 'KPI Planets' = FORMAT ( [Planets], "#,0" )
+			lineageTag: b8a28cac-f913-4ec8-ad0c-fb82e6b23364
+
+		measure 'KPI Stars' = FORMAT ( [Host Stars], "#,0" )
+			lineageTag: 65820f0a-34d0-4fa6-bd3d-c91b10ffec8e
+
+		measure 'KPI In Zone' = FORMAT ( [Planets In Zone], "#,0" )
+			lineageTag: 9f2b4ab6-743a-4cad-af57-49d19ba79660
+
+		measure 'KPI Candidates' = FORMAT ( [Candidate Count], "#,0" )
+			lineageTag: 84716250-fab6-4aa0-940d-2bd2022d3271
+
+		measure 'Scatter Starlight' =
+				
+				VAR s = AVERAGE ( FactPlanet[Insolation] )
+				VAR r = AVERAGE ( FactPlanet[RadiusEarth] )
+				RETURN IF ( s > 0 && r > 0, s )
+			lineageTag: 5696799f-ec10-4971-b4aa-9054b7281dc4
+
+			annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+		measure 'Scatter Radius' =
+				
+				VAR s = AVERAGE ( FactPlanet[Insolation] )
+				VAR r = AVERAGE ( FactPlanet[RadiusEarth] )
+				RETURN IF ( s > 0 && r > 0, r )
+			lineageTag: 4abdb848-61fa-41cd-a2ee-159e15050432
+
+			annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+		measure 'KPI Distance' =
+				
+				IF ( HASONEVALUE ( FactPlanet[PlanetName] ),
+				    FORMAT ( [Distance Ly], "#,0" ) )
+			lineageTag: c62d7b25-e0fd-426e-b9c3-e4134acda8df
+
+		measure 'KPI Top 5' =
+				
+				IF ( HASONEVALUE ( FactPlanet[PlanetName] ),
+				    FORMAT ( [Top 5 Count], "0" ) & " of 15" )
+			lineageTag: 676c5022-e3ef-47ea-86cf-62a5773f2d7f
+
+		measure 'Found By' =
+				
+				IF ( [Is Candidate] = 1,
+				    MAXX ( FactPlanet, RELATED ( DimDiscovery[DiscoveryMethod] ) ) )
+			lineageTag: 72dd92c8-ed22-49ad-8216-437c921307eb
+
+		column 'Hide me'
+			isHidden
+			formatString: 0
+			lineageTag: d3e00fd1-593f-496c-8a05-a0a59d52654f
+			summarizeBy: sum
+			isNameInferred
+			sourceColumn: [Hide me]
+
+			annotation SummarizationSetBy = Automatic
+
+		partition _Measures = calculated
+			mode: import
+			source = ROW ( "Hide me", BLANK () )
+
+		annotation PBI_Id = 0a5fce06853241679d80ecdc31ba27c5
+
